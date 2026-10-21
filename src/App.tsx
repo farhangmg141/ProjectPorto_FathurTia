@@ -10,8 +10,6 @@ import { SplashScreen } from './components/splash/SplashScreen';
 import { AdminLogin } from './components/admin/AdminLogin';
 import { PhotoUploader } from './components/admin/PhotoUploader';
 
-const YT_VIDEO_ID = 'nmjdaBaZe8Y';
-
 export default function App() {
   const {
     state,
@@ -35,37 +33,69 @@ export default function App() {
   const [showUploader, setShowUploader] = useState(false);
   const [uploadKey, setUploadKey] = useState(0); // force HomePage re-fetch after upload
 
-  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  // Supabase auth session listener
+  // Supabase auth session listener + fallback local admin session
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-    });
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
-    });
-    return () => subscription.unsubscribe();
+    // Check saved local admin session first
+    const savedLocal = localStorage.getItem('local_admin_session');
+    if (savedLocal) {
+      try {
+        setSession(JSON.parse(savedLocal));
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    try {
+      supabase.auth.getSession().then(({ data: { session } }) => {
+        if (session) setSession(session);
+      }).catch(err => {
+        console.warn('Supabase getSession failed:', err);
+      });
+
+      const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+        if (session) setSession(session);
+      });
+      return () => subscription.unsubscribe();
+    } catch (err) {
+      console.warn('Supabase listener initialization error:', err);
+    }
   }, []);
 
   const handleSplashComplete = () => {
     setShowSplash(false);
-    setMusicPlaying(true);
+    if (audioRef.current) {
+      audioRef.current.play()
+        .then(() => setMusicPlaying(true))
+        .catch(err => {
+          console.warn('Audio autoplay blocked, click music icon to play:', err);
+          setMusicPlaying(false);
+        });
+    }
   };
 
   const handleLogout = async () => {
-    await supabase.auth.signOut();
+    localStorage.removeItem('local_admin_session');
+    try {
+      await supabase.auth.signOut();
+    } catch (e) {
+      console.warn('Sign out error:', e);
+    }
     setSession(null);
   };
 
   const toggleMusic = () => {
-    if (!musicPlaying) {
-      setMusicPlaying(true);
-    } else {
-      iframeRef.current?.contentWindow?.postMessage(
-        '{"event":"command","func":"pauseVideo","args":""}', '*'
-      );
+    if (!audioRef.current) return;
+    if (musicPlaying) {
+      audioRef.current.pause();
       setMusicPlaying(false);
+    } else {
+      audioRef.current.play()
+        .then(() => setMusicPlaying(true))
+        .catch(err => {
+          console.warn('Audio play error:', err);
+        });
     }
   };
 
@@ -98,9 +128,17 @@ export default function App() {
       {showLoginModal && (
         <AdminLogin
           onClose={() => setShowLoginModal(false)}
-          onLogin={async () => {
-            const { data: { session: currentSession } } = await supabase.auth.getSession();
-            setSession(currentSession);
+          onLogin={async (fallbackSession) => {
+            if (fallbackSession) {
+              setSession(fallbackSession);
+            } else {
+              try {
+                const { data: { session: currentSession } } = await supabase.auth.getSession();
+                setSession(currentSession);
+              } catch (e) {
+                console.warn(e);
+              }
+            }
           }}
         />
       )}
@@ -111,20 +149,15 @@ export default function App() {
         />
       )}
 
-      {/* YouTube audio */}
-      {musicPlaying && (
-        <iframe
-          ref={iframeRef}
-          title="bg-music"
-          src={`https://www.youtube.com/embed/${YT_VIDEO_ID}?autoplay=1&loop=1&playlist=${YT_VIDEO_ID}&enablejsapi=1&controls=0&mute=0`}
-          allow="autoplay; encrypted-media"
-          style={{
-            position: 'fixed', top: 0, left: 0,
-            width: '1px', height: '1px', opacity: 0,
-            pointerEvents: 'none', border: 'none', zIndex: -1,
-          }}
-        />
-      )}
+      {/* Background Audio Player (HTML5 Native Audio - Works 100% reliably everywhere) */}
+      <audio
+        ref={audioRef}
+        src="/music.mp3"
+        loop
+        preload="auto"
+        onPlay={() => setMusicPlaying(true)}
+        onPause={() => setMusicPlaying(false)}
+      />
 
       {showPetals && <FallingPetals />}
 

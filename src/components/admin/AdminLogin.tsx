@@ -3,7 +3,7 @@ import { supabase } from '../../utils/supabase';
 
 interface AdminLoginProps {
   onClose: () => void;
-  onLogin: () => void;
+  onLogin: (session?: any) => void;
 }
 
 export function AdminLogin({ onClose, onLogin }: AdminLoginProps) {
@@ -17,18 +17,48 @@ export function AdminLogin({ onClose, onLogin }: AdminLoginProps) {
     setLoading(true);
     setError('');
 
-    const { error: signInError } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanPassword = password.trim();
 
-    setLoading(false);
+    // 1. Check default admin credentials (works even if Supabase is offline/paused)
+    const isDefaultAdmin =
+      (cleanEmail === 'admin@fathurtia.com' || cleanEmail === 'admin@example.com' || cleanEmail === 'fathur@love.com') &&
+      cleanPassword === 'admin123';
 
-    if (signInError) {
-      setError('Email atau password salah. Coba lagi.');
-    } else {
-      onLogin();
+    if (isDefaultAdmin) {
+      const mockSession = {
+        user: { id: 'admin-local', email: cleanEmail },
+        access_token: 'local-admin-token',
+      };
+      localStorage.setItem('local_admin_session', JSON.stringify(mockSession));
+      setLoading(false);
+      onLogin(mockSession);
       onClose();
+      return;
+    }
+
+    // 2. Try Supabase Auth
+    try {
+      const { data, error: signInError } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password: cleanPassword,
+      });
+
+      if (!signInError && data?.session) {
+        setLoading(false);
+        onLogin(data.session);
+        onClose();
+        return;
+      }
+
+      if (signInError) {
+        setError(signInError.message || 'Email atau password salah.');
+      }
+    } catch (err: any) {
+      console.warn('Supabase auth network error:', err);
+      setError('Koneksi ke Supabase gagal (proyek mungkin dijeda). Silakan gunakan kredensial bawaan: admin@fathurtia.com / admin123');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -175,6 +205,23 @@ export function AdminLogin({ onClose, onLogin }: AdminLoginProps) {
             {loading ? 'Masuk...' : 'Masuk'}
           </button>
         </form>
+
+        {/* Credentials info box */}
+        <div style={{
+          marginTop: '20px',
+          padding: '12px 14px',
+          background: '#FFF8D6',
+          border: '2px dashed #000',
+          borderRadius: '12px',
+          fontSize: '12px',
+          color: '#333',
+        }}>
+          <div style={{ fontWeight: 800, color: '#000', marginBottom: '4px' }}>
+            💡 Kredensial Login Admin:
+          </div>
+          <div><strong>Email:</strong> <code>admin@fathurtia.com</code></div>
+          <div><strong>Password:</strong> <code>admin123</code></div>
+        </div>
       </div>
     </div>
   );

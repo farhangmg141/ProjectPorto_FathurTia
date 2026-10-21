@@ -6,7 +6,7 @@ import type { MasonryItem } from '../components/ui/Masonry';
 import SimpleHero from '../components/ui/SimpleHero';
 import { LoveLetter } from '../components/romantic-effects/LoveLetter';
 import { CoupleBucketList } from '../components/romantic-effects/CoupleBucketList';
-import { accordionPhotos } from '../data/galleryPhotos';
+import { accordionPhotos, masonryPhotos } from '../data/galleryPhotos';
 
 const LoveTimeline = lazy(() =>
   import('../components/timeline/LoveTimeline').then(m => ({ default: m.LoveTimeline }))
@@ -60,42 +60,60 @@ export function HomePage({
   const [fetching, setFetching] = useState(true);
 
   useEffect(() => {
+    let isMounted = true;
     async function fetchPhotos() {
       setFetching(true);
-      const { data, error } = await supabase
-        .from('gallery_photos')
-        .select('id, url, caption')
-        .order('uploaded_at', { ascending: false });
+      try {
+        const { data, error } = await supabase
+          .from('gallery_photos')
+          .select('id, url, caption')
+          .order('uploaded_at', { ascending: false });
 
-      if (!error && data) {
-        const items: MasonryItem[] = data.map((row, i) => ({
-          id: `sb-${row.id}`,
-          img: row.url,
-          caption: row.caption,
-          height: 400 + (i % 5) * 80, // visual variation
-        }));
-        setSupabaseItems(items);
+        if (!error && data && data.length > 0 && isMounted) {
+          const items: MasonryItem[] = data.map((row, i) => ({
+            id: `sb-${row.id}`,
+            img: row.url,
+            caption: row.caption,
+            height: 400 + (i % 5) * 80, // visual variation
+          }));
+          setSupabaseItems(items);
+        }
+      } catch (err) {
+        console.warn('Supabase fetch failed, displaying catalog gallery photos:', err);
+      } finally {
+        if (isMounted) setFetching(false);
       }
-      setFetching(false);
     }
     fetchPhotos();
+    return () => { isMounted = false; };
   }, [supabaseRefreshKey]);
 
   // ── delete handler
   const handleDeletePhoto = async (id: string) => {
-    const cleanId = id.replace('sb-', '');
-    const { error } = await supabase.from('gallery_photos').delete().eq('id', cleanId);
-    if (error) {
-      alert(`Gagal menghapus foto: ${error.message}`);
+    if (id.startsWith('sb-')) {
+      const cleanId = id.replace('sb-', '');
+      try {
+        const { error } = await supabase.from('gallery_photos').delete().eq('id', cleanId);
+        if (error) {
+          alert(`Gagal menghapus foto: ${error.message}`);
+        } else {
+          setSupabaseItems(prev => prev.filter(item => item.id !== id));
+        }
+      } catch (err: any) {
+        alert(`Gagal menghapus foto: ${err.message || err}`);
+      }
     } else {
-      setSupabaseItems(prev => prev.filter(item => item.id !== id));
+      alert('Foto bawaan galeri tidak dapat dihapus dari database.');
     }
   };
 
-  // ── use ONLY Supabase photos for live gallery
-  const allItems: MasonryItem[] = useMemo(() => [
-    ...supabaseItems,
-  ], [supabaseItems]);
+  // ── combine live Supabase uploads with catalog photos
+  const allItems: MasonryItem[] = useMemo(() => {
+    if (supabaseItems.length > 0) {
+      return [...supabaseItems, ...masonryPhotos];
+    }
+    return masonryPhotos;
+  }, [supabaseItems]);
 
   // ── pagination
   const [currentPage, setCurrentPage] = useState(1);

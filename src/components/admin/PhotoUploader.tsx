@@ -45,39 +45,44 @@ export function PhotoUploader({ onClose, onUploaded }: PhotoUploaderProps) {
     const ext = file.name.split('.').pop();
     const fileName = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
 
-    // Upload to storage
-    const { error: storageErr } = await supabase.storage
-      .from('gallery-photos')
-      .upload(fileName, file, { cacheControl: '3600', upsert: false });
+    try {
+      // Upload to storage
+      const { error: storageErr } = await supabase.storage
+        .from('gallery-photos')
+        .upload(fileName, file, { cacheControl: '3600', upsert: false });
 
-    if (storageErr) {
-      setError(`Gagal upload: ${storageErr.message}`);
+      if (storageErr) {
+        setError(`Gagal upload: ${storageErr.message}`);
+        setUploading(false);
+        return;
+      }
+
+      setProgress(70);
+      const publicUrl = getPublicUrl(fileName);
+
+      // Save metadata to DB
+      const { error: dbErr } = await supabase.from('gallery_photos').insert({
+        url: publicUrl,
+        caption: caption || 'Kenangan indah bersama',
+      });
+
+      if (dbErr) {
+        setError(`Gagal simpan data: ${dbErr.message}`);
+        setUploading(false);
+        return;
+      }
+
+      setProgress(100);
+      setSuccess(true);
       setUploading(false);
-      return;
-    }
-
-    setProgress(70);
-    const publicUrl = getPublicUrl(fileName);
-
-    // Save metadata to DB
-    const { error: dbErr } = await supabase.from('gallery_photos').insert({
-      url: publicUrl,
-      caption: caption || 'Kenangan indah bersama',
-    });
-
-    if (dbErr) {
-      setError(`Gagal simpan data: ${dbErr.message}`);
+      setTimeout(() => {
+        onUploaded();
+        onClose();
+      }, 1200);
+    } catch (err: any) {
+      setError(`Koneksi database bermasalah (pastikan proyek Supabase aktif): ${err.message || err}`);
       setUploading(false);
-      return;
     }
-
-    setProgress(100);
-    setSuccess(true);
-    setUploading(false);
-    setTimeout(() => {
-      onUploaded();
-      onClose();
-    }, 1200);
   };
 
   return (
